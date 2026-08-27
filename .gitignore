@@ -1,0 +1,15 @@
+# colcon 빌드 산출물 — 소스(src/)만 추적한다
+/build/
+/install/
+/log/
+
+# 녹화 결과물
+video/
+*.mp4
+*.avi
+
+# 파이썬
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/

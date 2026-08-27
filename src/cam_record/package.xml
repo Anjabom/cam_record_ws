@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>cam_record</name>
+  <version>0.0.0</version>
+  <description>
+    카메라만 연결되어 있으면 다른 스택 없이 usb_cam 을 자동 기동하고 /image_raw
+    원본을 mp4 로 녹화하는 독립 도구. gold_ws 의 nxde/video.py(녹화 알고리즘)와
+    white1/ports.py(카메라 자동 탐지)에서 카메라 관련 부분만 그대로 이식했다.
+  </description>
+  <maintainer email="test@test.com">windo</maintainer>
+  <license>Apache-2.0</license>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>launch</depend>
+  <depend>launch_ros</depend>
+  <exec_depend>usb_cam</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <!-- record.launch.py 기동 후 v4l2-ctl 로 노출·게인을 장치 범위로 재클램프한다 -->
+  <exec_depend>v4l-utils</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
