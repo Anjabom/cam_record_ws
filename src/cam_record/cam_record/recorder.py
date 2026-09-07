@@ -13,6 +13,10 @@ recorder.py ― 카메라 원본 영상 녹화 [cam_record]
 
     저장 위치 : <cam_record 패키지 루트(setup.py 가 있는 곳)>/video/
     파일 이름 : cam-<날짜>_<시각>.mp4      예) cam-20260827_174233.mp4
+    ★파일은 두 개다★ (web_copy:=false 로 끌 수 있다)
+       cam-<시각>.mp4        mp4v — ★시험용 원본★ (cam_testbed · OpenCV 가 읽는다)
+       cam-<시각>__web.mp4   H.264 — ★보정 스튜디오용★ (브라우저는 mp4v 를 못 연다)
+       자세한 이유와 시점은 아래 _spawn_web_copy 의 주석에 있다.
 
 ────────────────────────────────────────────────────────────────────────────────
  ★무엇을 녹화하는가★
@@ -61,8 +65,10 @@ VideoWriter 의 fps 는 ★파일을 열 때 한 번 정해지고 바뀌지 않�
 
 import atexit
 import os
+import shlex
 import shutil
 import signal
+import subprocess
 import threading
 import time
 from datetime import datetime
@@ -145,12 +151,16 @@ class RecorderNode(Node):
         self.declare_parameter('codec', DEFAULT_CODEC)
         #   파일 이름 앞머리. 여러 대를 동시에 녹화하거나 시험을 구분할 때 바꾼다.
         self.declare_parameter('prefix', 'cam')
+        #   ★브라우저에서 열리는 사본을 하나 더 남길까★ (보정 스튜디오용)
+        #   원본은 시험(cv2)이 읽고, 사본은 사람이 화면으로 본다 — 아래 _spawn_web_copy.
+        self.declare_parameter('web_copy', True)
 
         self.topic  = str(self.get_parameter('image_topic').value)
         self.fps_p  = float(self.get_parameter('fps').value)
         self.scale  = float(self.get_parameter('scale').value)
         self.codec  = str(self.get_parameter('codec').value)
         prefix      = str(self.get_parameter('prefix').value) or 'cam'
+        self.web_copy = bool(self.get_parameter('web_copy').value)
         if self.codec not in CODEC_EXT:
             self.get_logger().warn(
                 f"codec '{self.codec}' 은 모르는 값 — '{DEFAULT_CODEC}' 로 진행한다 "
@@ -211,6 +221,10 @@ class RecorderNode(Node):
             f"   코덱 {self.codec} / scale {self.scale:g} / fps "
             f"{'실측(첫 %d프레임은 파일에 안 들어간다)' % FPS_PROBE_N if self.fps_p <= 0 else f'{self.fps_p:g} 고정'}"
             f" | ★Ctrl-C 로 끝내면 그 시점까지 저장된다★")
+        if self.web_copy:
+            self.get_logger().info(
+                "   웹 사본 : 녹화가 끝나면 <이름>__web.mp4 (H.264) 를 하나 더 만든다 — "
+                "보정 스튜디오가 여는 파일이다 (끄려면 web_copy:=false)")
 
     # ══════════════════════════════════════════════════════════════════════════
     #  종료 처리 — ★이게 이 노드의 핵심 요구사항이다★
@@ -283,6 +297,76 @@ class RecorderNode(Node):
                 f"평균 {self.n_written / wall_s:.1f}fps 수신). usb_cam 두절이나 "
                 f"인코딩 지연을 의심할 것", warn=True)
         self._say(f"   {self.path}")
+        self._spawn_web_copy()
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  브라우저에서 열리는 사본 — ★원본은 그대로 두고 하나 더★
+    # ══════════════════════════════════════════════════════════════════════════
+    def _spawn_web_copy(self):
+        """보정 스튜디오(브라우저)가 여는 H.264 사본을 만든다.
+
+        ★왜 두 개인가★
+        기본 코덱 mp4v 는 MPEG-4 Part 2 다. 파일은 멀쩡하고 VLC·mpv·OpenCV 는 잘
+        읽지만 ★브라우저는 한 장도 못 연다★ — mp4 안에서 브라우저가 받아 주는 것은
+        H.264(avc1)·AV1 뿐이다. 실측(2026-09-06): 3.5MB 짜리도 2.2GB 짜리도 똑같이
+        안 열렸다. ★용량 문제가 아니라 코덱 문제다.★
+        그렇다고 원본을 H.264 로 바꾸면 시험이 재는 대상이 달라진다(재인코딩된 화질을
+        재게 된다). 그래서 시험용 원본과 화면용 사본을 ★둘 다★ 남긴다.
+
+        ★왜 녹화 중이 아니라 끝난 뒤인가★
+        이 노드의 구독은 depth=1 · BEST_EFFORT 다 — 인코딩이 밀리는 만큼 프레임을
+        ★버린다★. 녹화하면서 한 벌 더 인코딩하면 그 부담이 그대로 원본의 결손이
+        된다. 지켜야 할 것은 원본이 먼저다.
+
+        ★왜 기다리지 않고 떼어 놓는가★
+        런치가 노드를 내릴 때는 SIGTERM 뒤에 곧 SIGKILL 이 온다. close() 안에서
+        변환이 끝나기를 기다리면 그 사이에 죽어 ★반쯤 만든 파일★ 이 남는다.
+        그래서 새 세션으로 떼어 놓고(부모가 죽어도 산다), 다 만든 뒤에만 제 이름으로
+        옮긴다(.part → 완성). 도중에 죽으면 .part 만 남아 헷갈릴 일이 없다.
+
+        GPU(h264_nvenc)를 먼저 쓰고 실패하면 CPU(libx264)로 내려간다 — 실측으로
+        NVENC 이 실시간의 14배라(10분 영상 40초) 변환을 '나중에 할 일'로 미루지
+        않아도 된다. NVENC 은 빌드돼 있어도 드라이버·세션 상황에 따라 그 순간
+        실패할 수 있어서 폴백이 필요하다.
+        """
+        if not self.web_copy or not self.n_written:
+            return
+        if self._stop_reason == 'disk':
+            #  디스크가 없어서 멈춘 참이다 — 사본은 그 위에 또 쓰는 일이다
+            self._say("웹 사본은 만들지 않았다(디스크 부족으로 끝난 녹화다) — "
+                      "자리를 만든 뒤 `python3 -m tb.encode <파일>` 로 만들 것", warn=True)
+            return
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self._say("웹 사본은 만들지 않았다 — ffmpeg 이 없다(sudo apt install ffmpeg). "
+                      "나중에 `python3 -m tb.encode <파일>` 로 만들 수 있다", warn=True)
+            return
+
+        base = os.path.splitext(self.path)[0]
+        out, tmp, log = base + '__web.mp4', base + '__web.part.mp4', base + '__web.log'
+
+        def cmd(enc):
+            return ' '.join(shlex.quote(x) for x in (
+                [ffmpeg, '-y', '-v', 'error', '-i', self.path, '-an'] + enc
+                + ['-pix_fmt', 'yuv420p', '-movflags', '+faststart', tmp]))
+
+        gpu = cmd(['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '26'])
+        cpu = cmd(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23'])
+        sh = f"( {gpu} || {cpu} ) && mv -f {shlex.quote(tmp)} {shlex.quote(out)}"
+        try:
+            lf = open(log, 'wb')
+            try:
+                subprocess.Popen(['sh', '-c', sh], stdin=subprocess.DEVNULL,
+                                 stdout=lf, stderr=lf, start_new_session=True)
+            finally:
+                lf.close()
+        except (OSError, ValueError) as e:
+            self._say(f"웹 사본을 시작하지 못했다: {e} — "
+                      f"`python3 -m tb.encode {self.path}` 로 직접 만들 것", warn=True)
+            return
+        self._say(f"🎞 웹 사본을 백그라운드에서 만드는 중 → {os.path.basename(out)}")
+        self._say("   보정 스튜디오는 ★이 파일★ 을 연다. 시험은 원본을 그대로 쓴다.")
+        self._say(f"   진행·오류 로그: {log}")
 
     # ══════════════════════════════════════════════════════════════════════════
     #  수신 · 기록

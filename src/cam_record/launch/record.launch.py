@@ -23,6 +23,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, TimerAction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 from cam_record import ports
 
@@ -78,6 +79,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'output_dir', default_value='',
             description='저장 폴더. 비우면 cam_record 패키지 루트의 video/'),
+        DeclareLaunchArgument(
+            'web_copy', default_value='true',
+            description='녹화가 끝나면 <이름>__web.mp4 (H.264) 를 하나 더 만든다 — '
+                        '보정 스튜디오(브라우저)는 mp4v 를 못 열기 때문이다. '
+                        '원본은 그대로 두고 시험이 쓴다'),
     ]
 
     # ── usb_cam → /image_raw ──
@@ -167,6 +173,8 @@ def generate_launch_description():
             'codec':       LaunchConfiguration('codec'),
             'prefix':      LaunchConfiguration('prefix'),
             'output_dir':  LaunchConfiguration('output_dir'),
+            'web_copy':    ParameterValue(LaunchConfiguration('web_copy'),
+                                          value_type=bool),
         }],
     )
 
